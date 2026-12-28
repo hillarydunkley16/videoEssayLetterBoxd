@@ -281,6 +281,18 @@ REST_FRAMEWORK = {
        
         'rest_framework.permissions.IsAuthenticated',
     ],
+    # Flood protection (SPEC-rate-limiting.md). A view that sets its own throttle_classes
+    # replaces these defaults. The search endpoint is a plain Django view with its own limiter.
+    'DEFAULT_THROTTLE_CLASSES': [
+        'movie_csv.throttles.ClientIPAnonThrottle',   # signed out: per client IP
+        'rest_framework.throttling.UserRateThrottle',  # signed in: per user
+    ],
+    'DEFAULT_THROTTLE_RATES': {
+        'anon': '60/min',
+        'user': '300/min',
+        'writes': '30/min',
+        'age_confirmation': '10/min',
+    },
 
 }
 # --- Clerk auth -------------------------------------------------------

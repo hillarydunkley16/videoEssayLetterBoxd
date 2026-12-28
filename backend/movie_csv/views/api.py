@@ -5,7 +5,7 @@ from rest_framework.response import Response
 from rest_framework.reverse import reverse
 from rest_framework.views import APIView
 from rest_framework import status
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly
 from rest_framework.throttling import UserRateThrottle
 # from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework.generics import DestroyAPIView
@@ -13,6 +13,7 @@ from ..models import VideoEssay, Log, Like, Comment, Collection, Report
 from ..serializers import display_username, VideoEssaySerializer, LogSerializer, UserSerializer, CommentSerializer, ProfileSerializer, LikeSerializer, CollectionSerializer, FollowListUserSerializer, BlockedUserSerializer
 from rest_framework import generics, permissions, filters
 from ..permissions import IsOwnerOrReadOnly
+from ..throttles import AgeConfirmationThrottle, WriteThrottle, client_ip
 from django.contrib.auth.models import User
 from ..services.youtube_search import youtube_search
 from ..services.youtube_oembed import fetch_oembed_metadata, OEmbedLookupError
@@ -66,7 +67,8 @@ class  VideoEssays(generics.ListCreateAPIView):
     # @csrf_exempt
     queryset = VideoEssay.objects.all()
     serializer_class = VideoEssaySerializer
-    permission_classes = [AllowAny]
+    # Anyone may read; creating a row needs a signed-in user.
+    permission_classes = [IsAuthenticatedOrReadOnly]
     # Search runs server-side across the whole table (?search=<query>)
     # rather than the frontend paging through results and filtering only
     # the first page client-side, which is why already-logged essays past
@@ -110,6 +112,7 @@ def with_log_relations(queryset, viewer=None):
 
 
 class logList(generics.ListCreateAPIView): 
+    throttle_classes = [*APIView.throttle_classes, WriteThrottle]
     # authentication_classes = [JWTAuthentication]
     # permission_classes = [AllowAny]
     serializer_class = LogSerializer
@@ -169,6 +172,7 @@ class logList(generics.ListCreateAPIView):
 #     def perform_create(self, serializer):
 #         serializer.save(owner=self.request.user)
 class userLogs(generics.ListCreateAPIView): 
+    throttle_classes = [*APIView.throttle_classes, WriteThrottle]
     serializer_class = LogSerializer
     authentication_classes = [ClerkAuthentication]
     permission_classes = [IsAuthenticated]
@@ -339,6 +343,7 @@ class DeleteLog(DestroyAPIView):
     lookup_field = 'public_id'
 
 class CommentOnPost(generics.CreateAPIView):
+    throttle_classes = [*APIView.throttle_classes, WriteThrottle]
     queryset = Comment.objects.all()
     serializer_class = CommentSerializer
     authentication_classes = [ClerkAuthentication]
@@ -418,13 +423,6 @@ YOUTUBE_SEARCH_RATE_LIMIT = 30  # requests per client IP per window
 YOUTUBE_SEARCH_RATE_WINDOW = 60  # seconds
 
 
-def _client_ip(request):
-    # Take the LAST X-Forwarded-For entry: that's the one appended by the
-    # proxy in front of us. Earlier entries are client-supplied and spoofable.
-    forwarded = request.META.get("HTTP_X_FORWARDED_FOR")
-    return forwarded.split(",")[-1].strip() if forwarded else request.META.get("REMOTE_ADDR", "")
-
-
 def _rate_limited(ip):
     """Fixed-window counter. add() is a no-op if the key exists, and incr() is
     atomic on Redis, so concurrent requests can't slip past the limit. On the
@@ -445,7 +443,7 @@ def _rate_limited(ip):
 def youtube_search(request):
     # Rate limited by hand: this is a plain Django view, not a DRF one, so
     # DRF's throttle classes don't apply here.
-    if _rate_limited(_client_ip(request)):
+    if _rate_limited(client_ip(request)):
         return JsonResponse({"error": "rate limit exceeded"}, status=429)
 
     try:
@@ -553,11 +551,12 @@ def with_collection_relations(queryset):
 
 
 class CollectionList(generics.ListCreateAPIView):
+    throttle_classes = [*APIView.throttle_classes, WriteThrottle]
     serializer_class = CollectionSerializer
     # authentication_classes = [ClerkAuthentication]
     # permission_classes = [IsAuthenticated]
     queryset = Collection.objects.all()
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticatedOrReadOnly]
     def get_queryset(self):
         return with_collection_relations(
             exclude_blocked(public_collections(), self.request.user, "owner")
@@ -689,6 +688,7 @@ class PopularVideoEssays(generics.ListAPIView):
 class FollowUser(APIView):
     """Toggles the request user following the given user by creating or deleting
     their users.Follow row."""
+    throttle_classes = [*APIView.throttle_classes, WriteThrottle]
     authentication_classes = [ClerkAuthentication]
     permission_classes = [IsAuthenticated]
 
@@ -1021,6 +1021,7 @@ class AgeConfirmation(APIView):
     stored value is the server's own receive time, kept from the first report: a repeat is
     accepted and changes nothing, so a retry or a second device can't move the date."""
 
+    throttle_classes = [AgeConfirmationThrottle]
     authentication_classes = [ClerkAuthentication]
     permission_classes = [IsAuthenticated]
 
