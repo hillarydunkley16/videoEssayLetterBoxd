@@ -422,3 +422,32 @@ off) and tags each event with the git commit (`RENDER_GIT_COMMIT`) and
 **Alerting.** UptimeRobot on `/health/` tells you the API is down. Sentry tells
 you it is up but erroring. Both email you; neither needs a runbook beyond: open
 the Render Logs tab, find the failing `request_id`, and read the traceback.
+
+## 13. Rate limits
+
+| Who / what | Limit |
+|---|---|
+| Signed out, per client IP | 60 per minute |
+| Signed in, per user | 300 per minute |
+| Creating logs, lists, comments and follows (shared) | 30 per minute per user |
+| Age confirmation | 10 per minute per user |
+| Reports | 20 per day per user (replaces the general limits) |
+| `POST /api/search/` | 30 per minute per IP (its own limiter) |
+
+Over the limit returns `429`. Rates are in `REST_FRAMEWORK` in
+`config/settings.py` (report and search limits are constants in
+`movie_csv/views/api.py`).
+
+Limits to know:
+- Counters are in `LocMemCache`: per process, reset on every deploy or restart.
+  For shared, persistent counters set `REDIS_URL` (section 10).
+- Requests refused for missing or bad sign-in (401/403) are rejected before
+  throttling and are not counted.
+- This is not DDoS protection. The single instance can still be saturated from
+  many IPs.
+
+**Check after deploying:** the client IP is the last `X-Forwarded-For` entry.
+If on Render that is a shared proxy address, every signed-out visitor shares one
+60/min limit. From two different networks, call a public endpoint (for example
+`GET /api/collections/`) more than 60 times in a minute from one; the other must
+still get `200`.
